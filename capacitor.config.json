@@ -1,0 +1,8 @@
+{
+  "appId": "com.whalegerman.app",
+  "appName": "WhaleGerman Offline",
+  "webDir": "www",
+  "android": {
+    "allowMixedContent": false
+  }
+}

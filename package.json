@@ -1,0 +1,22 @@
+{
+  "name": "whale-german-offline",
+  "version": "2.0.0",
+  "description": "WhaleGerman: offline-first German learning app for Android",
+  "private": true,
+  "scripts": {
+    "android:sync": "cap sync android",
+    "android:open": "cap open android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^6.1.2",
+    "@capacitor/core": "^6.1.2",
+    "@capacitor/haptics": "^6.0.2",
+    "@capacitor/preferences": "^6.0.2",
+    "@capacitor/status-bar": "^6.0.2",
+    "@capacitor-community/text-to-speech": "^5.1.0"
+  },
+  "devDependencies": {
+    "@capacitor/assets": "^3.0.5",
+    "@capacitor/cli": "^6.1.2"
+  }
+}
