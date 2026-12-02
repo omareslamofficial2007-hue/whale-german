@@ -1,8 +1,8 @@
 {
   "appId": "com.whalegerman.app",
-  "appName": "WhaleGerman Offline",
+  "appName": "حوت الألماني",
   "webDir": "www",
   "android": {
-    "allowMixedContent": false
+    "allowMixedContent": true
   }
 }

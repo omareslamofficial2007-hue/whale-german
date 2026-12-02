@@ -34,6 +34,10 @@ jobs:
       - name: Add Android platform
         run: npx cap add android
 
+      - name: Verify Android Internet permission
+        run: |
+          grep -q 'android.permission.INTERNET' android/app/src/main/AndroidManifest.xml
+
       - name: Generate native icons and splash screen
         run: npx capacitor-assets generate --android
 
