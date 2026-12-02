@@ -912,6 +912,9 @@ function defaultUnitMeta() {
   return m;
 }
 
+const legacyState = load();
+const legacyCustomUnits = (legacyState && legacyState.customUnits && typeof legacyState.customUnits === 'object')
+  ? legacyState.customUnits : {};
 let S = Object.assign({
   name: '',
   groqKey: '',
@@ -936,7 +939,10 @@ let S = Object.assign({
   srs: {},
   unitMeta: defaultUnitMeta(),
   customUnits: {}
-}, load());
+}, legacyState);
+// Lesson payloads and their audio are kept in IndexedDB, not the small localStorage quota.
+S.customUnits = {};
+let storageErrorShown = false;
 
 if (!S.unitMeta) S.unitMeta = defaultUnitMeta();
 if (!S.sciCfg) S.sciCfg = { sfx: true, recallBar: true, backChain: true, phonetics: true, errorLoop: true };
@@ -960,7 +966,16 @@ function load() {
   try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (e) { return {}; }
 }
 function save() {
-  try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {}
+  try {
+    const snapshot = Object.assign({}, S);
+    delete snapshot.customUnits;
+    localStorage.setItem(KEY, JSON.stringify(snapshot));
+  } catch (e) {
+    if (!storageErrorShown) {
+      storageErrorShown = true;
+      toast('تعذر حفظ الإعدادات محلياً: ' + (e && e.message ? e.message : 'مساحة التخزين غير متاحة'));
+    }
+  }
 }
 
 /* ---------- Synthesized Web Audio API Sound Effects ---------- */
@@ -1066,15 +1081,14 @@ function idb() {
   });
 }
 async function idbPut(k, v) {
-  try {
-    const d = await idb();
-    await new Promise((res, rej) => {
-      const t = d.transaction('files', 'readwrite');
-      t.objectStore('files').put(v, k);
-      t.oncomplete = res;
-      t.onerror = rej;
-    });
-  } catch (e) {}
+  const d = await idb();
+  await new Promise((res, rej) => {
+    const t = d.transaction('files', 'readwrite');
+    t.objectStore('files').put(v, k);
+    t.oncomplete = res;
+    t.onerror = () => rej(t.error || new Error('IndexedDB write failed'));
+    t.onabort = () => rej(t.error || new Error('IndexedDB transaction aborted'));
+  });
 }
 async function idbGet(k) {
   try {
@@ -1353,7 +1367,9 @@ async function extractAcousticBlueprint(fileOrBlob) {
     }));
     stagedBlueprintSegs = blueprint;
     stagedBlueprintDur = +totalDur.toFixed(2);
-    idbPut('staged_blueprint', { segs: blueprint, dur: stagedBlueprintDur });
+    idbPut('staged_blueprint', { segs: blueprint, dur: stagedBlueprintDur }).catch(err => {
+      toast('❌ تعذر حفظ تحليل الصوت: ' + (err && err.message ? err.message : 'خطأ في IndexedDB'));
+    });
     scannedMp3Hints = `مدة الملف الصوتي: ${fmt(totalDur)} — عدد المقاطع الصوتية الحقيقية: ${blueprint.length} مقطعاً بالمللي ثانية.`;
     return { segs: blueprint, dur: stagedBlueprintDur };
   } catch (e) {
@@ -1772,7 +1788,11 @@ function bindAudioToUnit(uid, fileOrBlob, persist) {
   if (!fileOrBlob) return;
   uid = String(uid);
   loadedBlobs[uid] = fileOrBlob;
-  if (persist) idbPut('unit_' + uid, fileOrBlob);
+  if (persist) {
+    idbPut('unit_' + uid, fileOrBlob).catch(err => {
+      toast('❌ تعذر حفظ صوت الحصة ' + uid + ': ' + (err && err.message ? err.message : 'خطأ في IndexedDB'));
+    });
+  }
   if (uid === String(S.unit)) {
     if (au.src) try { URL.revokeObjectURL(au.src); } catch (e) {}
     const playBlob = wavBlobCache[uid] || fileOrBlob;
@@ -1919,10 +1939,26 @@ $('mp3').addEventListener('change', async (e) => {
 });
 
 (async function restoreAllAudio() {
-  const savedCustom = await idbGet('custom_units_db');
-  if (savedCustom && typeof savedCustom === 'object') {
-    for (const k of ['1', '2', '3', '4', '5']) delete savedCustom[k];
-    S.customUnits = Object.assign({}, S.customUnits || {}, savedCustom);
+  let savedCustom = null;
+  try {
+    savedCustom = await idbGet('custom_units_db');
+    const legacy = Object.assign({}, legacyCustomUnits);
+    for (const k of ['1', '2', '3', '4', '5']) delete legacy[k];
+    if (savedCustom && typeof savedCustom === 'object') {
+      for (const k of ['1', '2', '3', '4', '5']) delete savedCustom[k];
+    }
+    S.customUnits = Object.assign({}, legacy, savedCustom || {});
+    // One-time migration from legacy localStorage payload into IndexedDB.
+    if (Object.keys(legacy).length) {
+      await idbPut('custom_units_db', S.customUnits);
+      const migratedSnapshot = Object.assign({}, legacyState);
+      delete migratedSnapshot.customUnits;
+      localStorage.setItem(KEY, JSON.stringify(migratedSnapshot));
+      toast('✅ تم نقل الحصص القديمة إلى التخزين الموسّع بنجاح');
+    }
+  } catch (err) {
+    // Keep migrated data in memory for this session, but never fail silently.
+    toast('❌ تعذر نقل الحصص إلى IndexedDB: ' + (err && err.message ? err.message : 'خطأ في التخزين'));
   }
   for (const u of Object.keys(allUnits())) {
     const b = await idbGet('unit_' + u);
@@ -2591,7 +2627,8 @@ async function autoProcessNewMp3WithGroq(file) {
   render();
 
   try {
-    let uid = String(Math.max(6, Object.keys(allUnits()).length + 1));
+    const usedLessonIds = Object.keys(allUnits()).map(Number).filter(Number.isFinite);
+    let uid = String((usedLessonIds.length ? Math.max(...usedLessonIds) : 0) + 1);
     const mNum = (file.name || '').match(/(?:unit|lesson|حصة|درس)[_\s-]*0*(\d+)/i);
     if (mNum && +mNum[1] >= 6) uid = String(+mNum[1]);
 
@@ -2746,8 +2783,9 @@ async function autoProcessNewMp3WithGroq(file) {
     if (!S.customUnits) S.customUnits = {};
     S.customUnits[uid] = unitObj;
     await idbPut('custom_units_db', S.customUnits);
+    await idbPut('unit_' + uid, file);
     switchUnit(uid);
-    bindAudioToUnit(uid, file, true);
+    bindAudioToUnit(uid, file, false);
     aiJobRunning = false;
     setAiJobUI('', 0);
     playSFX('complete');
