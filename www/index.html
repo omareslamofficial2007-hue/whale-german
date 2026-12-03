@@ -982,40 +982,6 @@ function save() {
 function allUnits() {
   return Object.assign({}, S.customUnits || {}, BUILTIN_UNITS);
 }
-function normalizeLessonValue(value) {
-  return String(value || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/\s+/g, ' ').trim();
-}
-function lessonNumber(value) {
-  const m = String(value || '').match(/(?:unit|lesson|حصة|درس)\s*#?\s*0*(\d+)/i);
-  return m ? String(+m[1]) : '';
-}
-function lessonContentSignature(unit) {
-  const lines = (unit && (unit.lines || unit.coreLines)) || [];
-  const lineText = lines.map(l => [l.de, l.en, l.ar].map(normalizeLessonValue).join('|')).filter(Boolean).join('||');
-  const phraseText = (unit && unit.phrases || []).map(p => [p.de, p.en, p.ar].map(normalizeLessonValue).join('|')).filter(Boolean).join('||');
-  return lineText || phraseText;
-}
-function hasDuplicateLesson(candidate, includeBuiltins = true) {
-  const existing = includeBuiltins ? allUnits() : Object.assign({}, S.customUnits || {});
-  const candidateId = candidate && candidate.id != null ? String(candidate.id) : '';
-  const candidateTitle = normalizeLessonValue(candidate && candidate.title);
-  const candidateNumber = lessonNumber(candidate && candidate.title);
-  const candidateContent = lessonContentSignature(candidate);
-  for (const [id, unit] of Object.entries(existing)) {
-    const existingId = String((unit && unit.id != null) ? unit.id : id);
-    const existingTitle = normalizeLessonValue(unit && unit.title);
-    const existingNumber = lessonNumber(unit && unit.title);
-    const existingContent = lessonContentSignature(unit);
-    if (candidateId && existingId === candidateId) return true;
-    if (candidateTitle && existingTitle && candidateTitle === existingTitle) return true;
-    if (candidateNumber && existingNumber && candidateNumber === existingNumber) return true;
-    if (candidateContent && existingContent && candidateContent === existingContent) return true;
-  }
-  return false;
-}
-function duplicateLessonToast() {
-  toast('هذه الحصة مضافة بالفعل من قبل!');
-}
 function curUnitObj() {
   const all = allUnits();
   return all[S.unit] || BUILTIN_UNITS['1'];
@@ -1958,14 +1924,79 @@ function bump(stars) {
   save();
 }
 
-function toast(m) {
+function toast(m, ms) {
   const old = document.querySelector('.toast');
   if (old) old.remove();
   const t = document.createElement('div');
   t.className = 'toast';
   t.textContent = m;
   $('app').appendChild(t);
-  setTimeout(() => t.remove(), 2400);
+  setTimeout(() => t.remove(), ms || 2400);
+}
+
+const ICON = {
+  play: 'M8 5v14l11-7z',
+  pause: 'M6 5h4v14H6zM14 5h4v14h-4z',
+  prev: 'M6 6h2v12H6zm3.5 6l8.5 6V6z',
+  next: 'M16 6h2v12h-2zM6 18l8.5-6L6 6z',
+  rew: 'M12 5V1L7 6l5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6H4c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z',
+  rep: 'M7 7h10v3l4-4-4-4v3H5v6h2zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2z',
+  mic: 'M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.3-3c0 3-2.54 5.1-5.3 5.1S6.7 14 6.7 11H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c3.28-.48 6-3.3 6-6.72h-1.7z',
+  head: 'M12 3a9 9 0 00-9 9v7a3 3 0 003 3h1a1 1 0 001-1v-6a1 1 0 00-1-1H5v-2a7 7 0 0114 0v2h-2a1 1 0 00-1 1v6a1 1 0 001 1h1a3 3 0 003-3v-7a9 9 0 00-9-9z',
+  book: 'M4 4h6a3 3 0 013 3v13a2 2 0 00-2-2H4zM20 4h-6a3 3 0 00-3 3v13a2 2 0 012-2h7z',
+  pen: 'M3 17.25V21h3.75L17.81 9.94l-3.75-3.75zM20.71 7.04a1 1 0 000-1.41l-2.34-2.34a1 1 0 00-1.41 0l-1.83 1.83 3.75 3.75z',
+  home: 'M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z',
+  bars: 'M5 9h3v11H5zM10.5 4h3v16h-3zM16 13h3v7h-3z',
+  dots: 'M6 10a2 2 0 100 4 2 2 0 000-4zm6 0a2 2 0 100 4 2 2 0 000-4zm6 0a2 2 0 100 4 2 2 0 000-4z',
+  back: 'M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z',
+  check: 'M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z',
+  file: 'M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8zm-1 7V3.5L18.5 9z'
+};
+const ic = (n, s) => `<svg viewBox="0 0 24 24" fill="currentColor"${s ? ` style="width:${s}px;height:${s}px"` : ''}><path d="${ICON[n]}"/></svg>`;
+
+/* ---------- Script & Anticipatory Acoustic Timing ---------- */
+let TL = [];
+function rebuild() {
+  const lines = curLines();
+  // Positive m.offset = ADVANCE text (make writing appear EARLIER by subtracting leadSec from timestamps!)
+  const leadSec = (curMeta().offset || 0) + (autoDriftOffset || 0);
+  TL = lines.map((l, i) => {
+    const rawT = l.t != null ? Math.max(0, +(l.t - leadSec).toFixed(2)) : null;
+    const rawE = l.e != null ? Math.max(rawT + 0.32, +(l.e - leadSec).toFixed(2)) : (rawT != null ? +(rawT + Math.max(1.0, ((l.de || l.en || '').length * 0.062))).toFixed(2) : null);
+    return {
+      t: rawT,
+      e: rawE,
+      nextS: l.nextS != null ? Math.max(rawE, +(l.nextS - leadSec).toFixed(2)) : null,
+      i
+    };
+  }).filter(x => x.t != null).sort((a, b) => a.t - b.t);
+  for (let k = 0; k < TL.length; k++) {
+    const nx = TL[k + 1];
+    if (TL[k].nextS == null || (nx && TL[k].nextS > nx.t)) {
+      TL[k].nextS = nx ? nx.t : (TL[k].e + 2.0);
+    }
+    if (TL[k].e > TL[k].nextS - 0.03) {
+      TL[k].e = Math.max(TL[k].t + 0.30, +(TL[k].nextS - 0.04).toFixed(2));
+    }
+  }
+}
+
+/* 0.35s Anticipatory Reading Lead so the full sentence appears right before the speaker speaks */
+function activeK(cur) {
+  let lo = 0, hi = TL.length - 1, ans = -1;
+  const lead = 0.08;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const prevEnd = mid > 0 ? TL[mid - 1].e : 0;
+    const triggerT = Math.max(prevEnd + 0.02, TL[mid].t - lead);
+    if (triggerT <= cur) {
+      ans = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return ans;
 }
 
 function adjustSyncOffset(delta) {
@@ -2161,7 +2192,7 @@ function vHome() {
     <div class="hello">
       <div>
         <h2>أهلاً <span style="direction:ltr;unicode-bidi:isolate">${esc(S.name)}</span>!</h2>
-        <span class="sub-hello">${esc(u.title)} · ${audioLoaded ? 'الصوت جاهز' : 'ارفع الصوت من إضافة ملف'}</span>
+        <span class="sub-hello">${esc(u.title)} · ${audioLoaded ? '🎧 الصوت جاهز' : 'ارفع الصوت من إضافة ملف'}</span>
       </div>
       ${whale('whale-float', 64)}
     </div>
@@ -2186,7 +2217,7 @@ function vHome() {
 
     <div class="grid" style="grid-template-columns: 1fr 1fr 1fr; gap: 8px">
       ${skill('player', 'head', 'c1', 'المحاضرة', 'القراءة مع الصوت')}
-      ${skill('read', 'book', 'c2', 'الجمل والبطاقات', `${pCount} جملة صوتية`)}
+      ${skill('read', 'book', 'c2', 'الجمل والبطاقات', `${pCount} جملة للمراجعة`)}
       ${skill('quiz', 'check', 'c3', 'الامتحان', `${qCount} سؤال تفاعلي`)}
     </div>
   </div>`;
@@ -2215,7 +2246,7 @@ function vLessons() {
         <div style="flex:1;cursor:pointer" onclick="selectAndOpenUnit('${k}')">
           <b>${esc(u.title)}</b>
           <small style="color:${hasMp3 ? 'var(--good)' : 'var(--orange-d)'}">
-            ${hasMp3 ? `الصوت جاهز (${pct}%)` : `📤 ${PHONE_FILE_HINTS[k] || "اضغط ارفع MP3"}`}
+            ${hasMp3 ? `🎧 الصوت جاهز (${pct}%)` : `📤 ${PHONE_FILE_HINTS[k] || "اضغط ارفع MP3"}`}
           </small>
         </div>
         <div style="display:flex;gap:5px;align-items:center">
@@ -2272,7 +2303,7 @@ function autoBuildPhrasesAndQuiz(lines) {
       const k = l.de.toLowerCase().replace(/[^a-zäöüß ]/g, '').trim();
       if (k && !seen.has(k) && phrases.length < 20) {
         seen.add(k);
-        phrases.push({ de: l.de, ar: l.ar || '', en: l.en || '', ph: l.ph || '', cat: 'جملة صوتية', s: l.t, e: l.e });
+        phrases.push({ de: l.de, ar: l.ar || '', en: l.en || '', ph: l.ph || '', cat: 'جملة للمراجعة', s: l.t, e: l.e });
       }
     }
   }
@@ -2296,7 +2327,7 @@ function autoBuildPhrasesAndQuiz(lines) {
         while (others.length < 3) others.push('لا أفهم الإنجليزية', 'نهارك سعيد', 'أين الميدان؟');
         quiz.push({
           type: 'auditory',
-          q: 'استمع إلى الجملة وحدد معناها:',
+          q: 'اقرأ الجملة الألمانية وحدد معناها:',
           audioDe: p.de,
           options: [meaning, others[0], others[1], others[2]],
           ans: 0,
@@ -2305,7 +2336,7 @@ function autoBuildPhrasesAndQuiz(lines) {
       } else if (wds.length >= 3) {
         quiz.push({
           type: 'order',
-          q: meaning ? `رتّب الكلمات لتكوين: «${meaning}»` : 'استمع ورتّب كلمات الجملة الألمانية:',
+          q: meaning ? `رتّب الكلمات لتكوين: «${meaning}»` : 'رتّب كلمات الجملة الألمانية:',
           audioDe: p.de,
           words: wds,
           distractors: ['nicht'],
@@ -2314,8 +2345,8 @@ function autoBuildPhrasesAndQuiz(lines) {
       } else {
         quiz.push({
           type: 'dictation',
-          q: 'استمع واكتب الجملة بالألماني:',
-          promptAr: meaning || 'استمع للصوت واكتب ما سمعته بالألمانية',
+          q: 'اكتب الجملة بالألماني:',
+          promptAr: meaning || 'اكتب الجملة المقابلة بالألمانية',
           audioDe: p.de,
           targetDe: p.de.replace(/[.!?]+$/, ''),
           hint: `${wds.length} كلمات`,
@@ -2447,6 +2478,133 @@ function buildWordExactCuesFromWhisper(wData) {
   return out;
 }
 
+/* ---------- Strict Duplicate Lesson Prevention (IndexedDB + localStorage + Built-in) ---------- */
+const DUPLICATE_LESSON_MSG = 'هذه الحصة مضافة بالفعل من قبل!';
+
+function normalizeDigits(str) {
+  return String(str ?? '')
+    .replace(/[\u0660-\u0669]/g, d => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[\u06F0-\u06F9]/g, d => String(d.charCodeAt(0) - 0x06F0));
+}
+
+function normalizeLessonTitle(str) {
+  return normalizeDigits(str)
+    .toLowerCase()
+    .replace(/\.[^.\s]{2,5}$/, '')
+    .replace(/[·•\-_/\\()[\]{}"'«»:.,!?]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function extractLessonNumber(str) {
+  const cleaned = normalizeDigits(str)
+    .replace(/\.[^.\s]{2,5}$/, '')
+    .replace(/[_\-]+/g, ' ')
+    .trim();
+  if (!cleaned) return null;
+  const explicit = cleaned.match(/(?:unit|lesson|lektion|حصة|الحصة|درس|الدرس)\s*0*(\d+)/i);
+  if (explicit) return String(+explicit[1]);
+  const strippedCourse = cleaned.replace(/(?:pimsleur|german|deutsch|level|course|المستوى)\s*0*\d+/ig, ' ').trim();
+  const standalone = strippedCourse.match(/(?:^|\s)0*(\d+)(?:\s|$)/);
+  if (standalone) return String(+standalone[1]);
+  return null;
+}
+
+function lessonContentFingerprint(unitObj) {
+  if (!unitObj || typeof unitObj !== 'object') return '';
+  const srcLines = Array.isArray(unitObj.lines) && unitObj.lines.length
+    ? unitObj.lines
+    : (Array.isArray(unitObj.phrases) ? unitObj.phrases : []);
+  const normItems = [];
+  for (const item of srcLines) {
+    const raw = (item && (item.de || item.en || item.ar)) || '';
+    const n = normalizeLessonTitle(raw);
+    if (n && n.length >= 2) normItems.push(n);
+    if (normItems.length >= 12) break;
+  }
+  return normItems.length >= 3 ? normItems.join('|') : '';
+}
+
+async function getAllStoredLessons() {
+  const merged = {};
+  for (const [k, v] of Object.entries(BUILTIN_UNITS)) {
+    if (v && typeof v === 'object') merged[String(k)] = v;
+  }
+  try {
+    const ls = load();
+    if (ls && ls.customUnits && typeof ls.customUnits === 'object') {
+      for (const [k, v] of Object.entries(ls.customUnits)) {
+        if (v && typeof v === 'object' && !merged[String(k)]) merged[String(k)] = v;
+      }
+    }
+  } catch (e) {}
+  try {
+    const idbUnits = await idbGet('custom_units_db');
+    if (idbUnits && typeof idbUnits === 'object') {
+      for (const [k, v] of Object.entries(idbUnits)) {
+        if (v && typeof v === 'object' && !BUILTIN_UNITS[String(k)]) merged[String(k)] = v;
+      }
+    }
+  } catch (e) {}
+  if (S.customUnits && typeof S.customUnits === 'object') {
+    for (const [k, v] of Object.entries(S.customUnits)) {
+      if (v && typeof v === 'object' && !BUILTIN_UNITS[String(k)]) merged[String(k)] = v;
+    }
+  }
+  return merged;
+}
+
+function findDuplicateLesson(candidate, existingMap) {
+  if (!candidate || !existingMap) return null;
+  const candId = candidate.id != null && String(candidate.id).trim() !== '' ? String(candidate.id).trim() : null;
+  const candNum = candidate.lessonNumber != null
+    ? String(+candidate.lessonNumber)
+    : (extractLessonNumber(candidate.title) || extractLessonNumber(candidate.enTitle) || extractLessonNumber(candidate.sourceFileName) || (candId && /^\d+$/.test(candId) ? String(+candId) : null));
+  const candTitles = new Set(
+    [candidate.title, candidate.enTitle]
+      .map(normalizeLessonTitle)
+      .filter(Boolean)
+  );
+  const candFile = normalizeLessonTitle(candidate.sourceFileName || '');
+  const candSize = Number(candidate.sourceFileSize) || 0;
+  const candFp = lessonContentFingerprint(candidate);
+
+  for (const [exKey, ex] of Object.entries(existingMap)) {
+    if (!ex || typeof ex !== 'object') continue;
+    const exId = String(ex.id != null ? ex.id : exKey).trim();
+    if (candId && (candId === String(exKey) || candId === exId)) {
+      return { id: String(exKey), unit: ex, reason: 'id' };
+    }
+    const exNum = extractLessonNumber(ex.title) || extractLessonNumber(ex.enTitle) || (/^\d+$/.test(exId) ? String(+exId) : null);
+    if (candNum && exNum && String(+candNum) === String(+exNum)) {
+      return { id: String(exKey), unit: ex, reason: 'number' };
+    }
+    const exTitles = [ex.title, ex.enTitle].map(normalizeLessonTitle).filter(Boolean);
+    for (const et of exTitles) {
+      if (candTitles.has(et)) {
+        return { id: String(exKey), unit: ex, reason: 'title' };
+      }
+    }
+    if (candFile && ex.sourceFileName && normalizeLessonTitle(ex.sourceFileName) === candFile) {
+      return { id: String(exKey), unit: ex, reason: 'filename' };
+    }
+    if (candSize > 0 && Number(ex.sourceFileSize) > 0 && candSize === Number(ex.sourceFileSize)) {
+      return { id: String(exKey), unit: ex, reason: 'filesize' };
+    }
+    if (candFp) {
+      const exFp = lessonContentFingerprint(ex);
+      if (exFp && exFp === candFp) {
+        return { id: String(exKey), unit: ex, reason: 'content' };
+      }
+    }
+  }
+  return null;
+}
+
+function notifyDuplicateLesson() {
+  toast(DUPLICATE_LESSON_MSG, 3600);
+}
+
 async function autoProcessNewMp3WithGroq(file) {
   const key = (S.groqKey || '').trim();
   if (!key) {
@@ -2458,18 +2616,28 @@ async function autoProcessNewMp3WithGroq(file) {
     return;
   }
   if (aiJobRunning) return;
+
+  // Strict pre-check against ALL stored lessons (IndexedDB, localStorage, built-in)
+  const existingBeforeApi = await getAllStoredLessons();
+  const fileLessonNum = extractLessonNumber(file && file.name ? file.name : '');
+  const preDup = findDuplicateLesson({
+    id: fileLessonNum || null,
+    lessonNumber: fileLessonNum || null,
+    title: file && file.name ? file.name.replace(/\.[^.]+$/, '') : '',
+    sourceFileName: (file && file.name) || '',
+    sourceFileSize: (file && file.size) || 0
+  }, existingBeforeApi);
+  if (preDup) {
+    notifyDuplicateLesson();
+    return;
+  }
+
   aiJobRunning = true;
   render();
 
   try {
-    const usedLessonIds = Object.keys(allUnits()).map(Number).filter(Number.isFinite);
-    let uid = String((usedLessonIds.length ? Math.max(...usedLessonIds) : 0) + 1);
-    const mNum = (file.name || '').match(/(?:unit|lesson|حصة|درس)[_\s-]*0*(\d+)/i);
-    if (mNum && hasDuplicateLesson({ id: +mNum[1], title: 'Lesson ' + mNum[1] })) {
-      duplicateLessonToast();
-      return;
-    }
-    if (mNum && +mNum[1] >= 6) uid = String(+mNum[1]);
+    const usedLessonIds = Object.keys(existingBeforeApi).map(Number).filter(Number.isFinite);
+    let uid = fileLessonNum ? String(+fileLessonNum) : String((usedLessonIds.length ? Math.max(...usedLessonIds) : 0) + 1);
 
     // Step 1: Full Whisper Large v3 + Word-Level Timestamps + Bilingual Pimsleur Prompt!
     setAiJobUI('1/3 🎧 جاري تفريغ كل كلمة بالمللي ثانية (Whisper Large v3)...', 18);
@@ -2606,6 +2774,8 @@ async function autoProcessNewMp3WithGroq(file) {
       id: +uid,
       title: lessonTitle,
       enTitle: 'Unit ' + uid,
+      sourceFileName: (file && file.name) || '',
+      sourceFileSize: (file && file.size) || 0,
       dur: +(wData.duration || (lines[lines.length - 1].e + 3)).toFixed(2),
       newStart: 20,
       words: [],
@@ -2619,10 +2789,16 @@ async function autoProcessNewMp3WithGroq(file) {
       lines: lines
     };
 
-    if (hasDuplicateLesson(unitObj)) {
-      duplicateLessonToast();
+    // Final strict duplicate check before saving (checks ID, number, title, filename/size, and transcript content)
+    const latestStored = await getAllStoredLessons();
+    if (findDuplicateLesson(unitObj, latestStored)) {
+      aiJobRunning = false;
+      setAiJobUI('', 0);
+      notifyDuplicateLesson();
+      render();
       return;
     }
+
     if (!S.customUnits) S.customUnits = {};
     S.customUnits[uid] = unitObj;
     await idbPut('custom_units_db', S.customUnits);
@@ -2720,6 +2896,10 @@ function afterAddLesson() {
       if (!f) return;
       const detectedBuiltin = detectUnitBySizeOrName(f);
       if (detectedBuiltin && BUILTIN_UNITS[detectedBuiltin]) {
+        if (loadedBlobs[detectedBuiltin]) {
+          notifyDuplicateLesson();
+          return;
+        }
         switchUnit(detectedBuiltin);
         bindAudioToUnit(detectedBuiltin, f, true);
         toast(`✅ تم تفعيل صوت الحصة ${detectedBuiltin} المدمجة بنجاح!`);
@@ -2864,27 +3044,91 @@ function afterMore() {
       reader.onload = async () => {
         try {
           const parsed = JSON.parse(reader.result);
-          const incoming = parsed && parsed.state ? parsed.state : parsed;
-          if (!incoming || typeof incoming !== 'object' || !incoming.unitMeta) throw new Error('invalid');
-          const incomingCustom = (incoming.customUnits && typeof incoming.customUnits === 'object') ? incoming.customUnits : {};
-          const incomingIds = new Set();
-          for (const [id, candidate] of Object.entries(incomingCustom)) {
-            const candidateUnit = Object.assign({}, candidate, { id: candidate && candidate.id != null ? candidate.id : +id });
-            if (incomingIds.has(String(candidateUnit.id)) || hasDuplicateLesson(candidateUnit)) {
-              duplicateLessonToast();
-              return;
+          const existingLessons = await getAllStoredLessons();
+
+          // Case A: Single lesson object or array of lessons JSON import
+          const isSingleLesson = parsed && typeof parsed === 'object' && !Array.isArray(parsed) && !parsed.state && !parsed.unitMeta && (parsed.title || parsed.lines || parsed.phrases);
+          const isLessonArray = Array.isArray(parsed) || (parsed && Array.isArray(parsed.lessons));
+          if (isSingleLesson || isLessonArray) {
+            const list = isSingleLesson ? [parsed] : (Array.isArray(parsed) ? parsed : parsed.lessons);
+            let added = 0;
+            let blocked = 0;
+            if (!S.customUnits) S.customUnits = {};
+            const workingMap = Object.assign({}, existingLessons);
+            for (const item of list) {
+              if (!item || typeof item !== 'object') continue;
+              if (findDuplicateLesson(item, workingMap)) {
+                blocked++;
+                continue;
+              }
+              const usedIds = Object.keys(workingMap).map(Number).filter(Number.isFinite);
+              const extractedNum = extractLessonNumber(item.title) || extractLessonNumber(item.enTitle);
+              const newUid = (item.id != null && !workingMap[String(item.id)])
+                ? String(item.id)
+                : (extractedNum && !workingMap[extractedNum] ? extractedNum : String((usedIds.length ? Math.max(...usedIds) : 0) + 1));
+              const normalizedUnit = Object.assign({ id: +newUid, title: item.title || ('الحصة ' + newUid), enTitle: item.enTitle || ('Unit ' + newUid) }, item, { id: +newUid });
+              S.customUnits[newUid] = normalizedUnit;
+              workingMap[newUid] = normalizedUnit;
+              added++;
             }
-            incomingIds.add(String(candidateUnit.id));
+            if (added > 0) {
+              await idbPut('custom_units_db', S.customUnits);
+              save();
+            }
+            if (blocked > 0 && added === 0) {
+              notifyDuplicateLesson();
+            } else if (blocked > 0) {
+              toast(DUPLICATE_LESSON_MSG + ` (تم إضافة ${added} وتجاهل ${blocked} مكررة)`, 3600);
+            } else if (added > 0) {
+              toast(`✅ تم استيراد ${added} حصة بنجاح`);
+            } else {
+              throw new Error('invalid');
+            }
+            render();
+            return;
           }
-          const importedState = Object.assign({}, incoming);
-          delete importedState.customUnits;
-          S = Object.assign(S, importedState);
-          S.customUnits = Object.assign({}, S.customUnits || {}, incomingCustom);
-          if (!S.sciCfg) S.sciCfg = { sfx: true, recallBar: true, backChain: true, phonetics: true, errorLoop: true };
-          await idbPut('custom_units_db', S.customUnits);
-          save();
-          applyTheme();
-          toast('✅ تم استيراد النسخة الاحتياطية');
+
+          // Case B: Full backup state JSON import
+          const incoming = parsed && parsed.state ? parsed.state : parsed;
+          if (!incoming || typeof incoming !== 'object' || (!incoming.unitMeta && !incoming.customUnits)) throw new Error('invalid');
+          const incomingCustom = incoming.customUnits && typeof incoming.customUnits === 'object' ? incoming.customUnits : null;
+          const safeIncoming = Object.assign({}, incoming);
+          delete safeIncoming.customUnits;
+
+          let addedCustom = 0;
+          let blockedCustom = 0;
+          if (incomingCustom) {
+            if (!S.customUnits) S.customUnits = {};
+            const workingMap = Object.assign({}, existingLessons);
+            for (const [k, unitObj] of Object.entries(incomingCustom)) {
+              if (!unitObj || typeof unitObj !== 'object' || BUILTIN_UNITS[String(k)]) continue;
+              if (findDuplicateLesson(Object.assign({ id: k }, unitObj), workingMap)) {
+                blockedCustom++;
+                continue;
+              }
+              S.customUnits[String(k)] = unitObj;
+              workingMap[String(k)] = unitObj;
+              addedCustom++;
+            }
+            if (addedCustom > 0) {
+              await idbPut('custom_units_db', S.customUnits);
+            }
+          }
+
+          if (incoming.unitMeta) {
+            S = Object.assign(S, safeIncoming);
+            if (!S.sciCfg) S.sciCfg = { sfx: false, recallBar: true, backChain: true, phonetics: true, errorLoop: true };
+            save();
+            applyTheme();
+          }
+
+          if (blockedCustom > 0 && addedCustom === 0 && !incoming.unitMeta) {
+            notifyDuplicateLesson();
+          } else if (blockedCustom > 0) {
+            notifyDuplicateLesson();
+          } else {
+            toast('✅ تم استيراد النسخة الاحتياطية');
+          }
           render();
         } catch (err) { toast('ملف النسخة الاحتياطية غير صالح'); }
       };
@@ -2900,7 +3144,7 @@ function vPlayer() {
   const m = curMeta();
   const off = m.offset || 0;
   const isCustom = !BUILTIN_UNITS[S.unit];
-  return `${backBar(u.title, 'home', `<button class="chip ${hasAudio ? 'good' : 'or'}" onclick="pickFileForUnit('${S.unit}')">${hasAudio ? 'الصوت جاهز' : '📤 ارفع MP3'}</button>`)}
+  return `${backBar(u.title, 'home', `<button class="chip ${hasAudio ? 'good' : 'or'}" onclick="pickFileForUnit('${S.unit}')">${hasAudio ? '🔊 الصوت جاهز' : '📤 ارفع MP3'}</button>`)}
   ${lessonPillarBar('player')}
   <div class="sub-card" id="p-card">
     <div class="sub-main" id="p-main"></div>
@@ -3099,7 +3343,7 @@ function jump(d) {
   au.currentTime = targetT;
   pLast = -2;
   updPlayer();
-}
+  }
 function stepLine(d) {
   if (!hasAudio) { pickFileForUnit(S.unit); return; }
   if (!TL.length) { jump(d * 10); return; }
@@ -3291,7 +3535,7 @@ function getAudioPhrases(u) {
         const nk = l.de.toLowerCase().replace(/[^a-zäöüß ]/g, '').trim();
         if (!seen.has(nk)) {
           seen.add(nk);
-          out.push({ de: l.de, ar: l.ar || '', en: l.en || '', ph: l.ph || '', cat: 'جملة صوتية', s: l.t, e: l.e });
+          out.push({ de: l.de, ar: l.ar || '', en: l.en || '', ph: l.ph || '', cat: 'جملة للمراجعة', s: l.t, e: l.e });
         }
       }
     }
@@ -3316,7 +3560,7 @@ function vRead() {
       const badge = srsLvl >= 2 ? '⭐ متقنة' : (srsLvl === 1 ? '🔄 مراجعة' : '#' + (idx + 1));
       return `<div class="rd">
         <div class="row" style="justify-content:space-between;margin-bottom:2px">
-          <span class="chip" style="font-size:11px;padding:2px 8px">${esc(p.cat || 'جملة صوتية')}</span>
+          <span class="chip" style="font-size:11px;padding:2px 8px">${esc(p.cat === 'جملة صوتية' ? 'جملة للمراجعة' : (p.cat || 'جملة للمراجعة'))}</span>
           <span style="font-size:11.5px;font-weight:800;color:var(--muted)">${badge}</span>
         </div>
         <div class="d">${esc(p.de)}</div>
@@ -3342,8 +3586,6 @@ function vRead() {
           <div style="font-size:12px;color:var(--muted)">${lvl === 0 ? 'جديدة' : (lvl === 1 ? 'مراجعة' : 'متقنة ⭐')}</div>
         `}
       </div>
-      <div class="row" style="margin-top:10px;justify-content:center">
-      </div>
       <div class="row" style="gap:6px;margin-top:10px">
         <button class="btn ghost" style="flex:1;color:var(--bad);font-size:14px;padding:9px" onclick="gradeSRS(0)">صعبة</button>
         <button class="btn" style="flex:1;font-size:14px;padding:9px" onclick="gradeSRS(1)">جيدة (+1 ⭐)</button>
@@ -3355,7 +3597,7 @@ function vRead() {
   return `${backBar(u.title, 'home')}
   ${lessonPillarBar('read')}
   <div class="row" style="margin-bottom:6px;gap:6px">
-    <button class="chip ${tab === 'phrases' ? 'on' : ''}" style="flex:1;justify-content:center;padding:6px" onclick="setReadTab('phrases')">الجمل (${phrases.length})</button>
+    <button class="chip ${tab === 'phrases' ? 'on' : ''}" style="flex:1;justify-content:center;padding:6px" onclick="setReadTab('phrases')">📝 جمل المراجعة (${phrases.length})</button>
     <button class="chip ${tab === 'srs' ? 'on' : ''}" style="flex:1;justify-content:center;padding:6px" onclick="setReadTab('srs')">🗂️ البطاقات (${phrases.length})</button>
   </div>
   <div class="scr">${bodyHtml}</div>`;
@@ -3382,8 +3624,8 @@ function gradeSRS(lvl) {
   if (!phrases.length) return;
   if (!S.srs) S.srs = {};
   S.srs[S.unit + '_' + srsIdx] = lvl;
-  if (lvl > 0) bump(lvl);
-  srsFlipped = false;
+  if (lvl > 0) { bump(lvl); }
+  else srsFlipped = false;
   srsIdx = (srsIdx + 1) % phrases.length;
   save();
   render();
@@ -3400,6 +3642,7 @@ const speakablePhrases = () => {
 function vSpeak() {
   const u = curUnitObj();
   const tab = S.speakTab || 'drill';
+  const showBackChain = !S.sciCfg || S.sciCfg.backChain !== false;
 
   if (tab === 'roleplay') {
     const rp = u.roleplay || [];
@@ -3429,6 +3672,10 @@ function vSpeak() {
   spI = Math.min(spI, L.length - 1);
   const l = L[spI];
   const words = (l.de || '').replace(/[.!?]/g, '').trim().split(/\s+/);
+  const chains = (l.syllables && l.syllables.length) ? l.syllables : [];
+  if (!chains.length) {
+    for (let c = words.length - 1; c >= 0; c--) chains.push(words.slice(c).join(' '));
+  }
 
   return `${backBar('التحدث · ' + u.title, 'home', `<span class="chip">${spI + 1} / ${L.length}</span>`)}
   <div class="row" style="margin-bottom:6px;gap:5px">
@@ -3441,6 +3688,12 @@ function vSpeak() {
       <div class="q ar" style="font-size:20px">${esc(l.ar || l.en)}</div>
       <div id="sp-ans" class="q" style="min-height:32px;color:var(--blue)"></div>
       <div class="note" id="sp-ph" style="direction:ltr"></div>
+
+      ${showBackChain ? `<div style="background:var(--bg);border-radius:14px;padding:7px">
+        <div class="row" style="justify-content:center;direction:ltr;gap:5px">
+          ${chains.map(ch => `<span class="chip">${esc(ch)}</span>`).join('')}
+        </div>
+      </div>` : ''}
 
       <button class="btn ghost" id="sp-show">إظهار الإجابة</button>
       <div class="row" style="flex-wrap:nowrap">
@@ -3500,6 +3753,7 @@ function afterSpeak() {
     $('sp-ans').textContent = l.de;
     $('sp-ph').textContent = (showPh && l.ph) ? '/' + l.ph + '/' : '';
   };
+
   $('sp-again').onclick = nextSpeak;
   $('sp-ok').onclick = () => {
     bump(1);
@@ -3719,7 +3973,11 @@ function vQuiz() {
           ${q.promptAr ? `<div class="sp-ar">${esc(q.promptAr)}</div>` : ''}
         </div>
       ` : ''}
-      <div class="q ar" style="margin-bottom:6px">${esc(q.q)}</div>
+      <div class="q ar" style="margin-bottom:6px">${esc(q.type === 'auditory' ? 'اقرأ الجملة الألمانية وحدد معناها الصحيح:' : q.q)}</div>
+      ${q.type === 'auditory' && q.audioDe
+        ? `<div class="card" style="direction:ltr;text-align:center;font-size:19px;font-weight:900;color:var(--blue);margin-bottom:8px;padding:12px">${esc(q.audioDe)}</div>`
+        : ''
+      }
       ${q.sentence
         ? `<div class="card" style="direction:ltr;text-align:center;font-size:19px;font-weight:900;color:var(--blue);margin-bottom:6px;padding:10px">${esc(q.sentence)}</div>`
         : ''
@@ -3743,7 +4001,6 @@ function afterQuiz() {
   if (!q) return;
   const useErrorLoop = !S.sciCfg || S.sciCfg.errorLoop !== false;
 
-
   const showFeedbackAndNext = (ok, correctText) => {
     if (ok) {
       if (!q.isRetry) QZ.score++;
@@ -3755,7 +4012,6 @@ function afterQuiz() {
         QZ.qs.push(Object.assign({}, q, { isRetry: true, requeued: false }));
       }
     }
-
     $('q-feedback').innerHTML = `<div class="rule-box">
       <div style="font-size:15px;color:${ok ? 'var(--good)' : 'var(--bad)'};margin-bottom:3px">
         ${ok ? '✅ إجابة صحيحة! (+3 ⭐)' : '❌ الصواب: ' + esc(correctText)}
@@ -3786,7 +4042,6 @@ function afterQuiz() {
       const pid = +btn.dataset.pid;
 
       if (side === 'de') {
-        const pairObj = q.pairs.find(p => p.id === pid);
         grid.querySelectorAll('.m-card[data-side="de"]').forEach(x => x.classList.remove('sel'));
         btn.classList.add('sel');
         selDe = { pid, el: btn };

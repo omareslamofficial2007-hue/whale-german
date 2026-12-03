@@ -1,0 +1,10 @@
+WhaleGerman previous source version
+===================================
+
+This folder is the ordinary uncompressed source tree from commit:
+7661150c2380507d469cdecf3e18bd8a3e25072b
+
+Commit: Fix custom lesson IndexedDB persistence
+Date: 2026-12-02
+
+This is the version immediately before the latest duplicate-lesson and secondary-audio removal changes.
