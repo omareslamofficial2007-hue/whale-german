@@ -978,77 +978,43 @@ function save() {
   }
 }
 
-/* ---------- Synthesized Web Audio API Sound Effects ---------- */
-let sfxCtx = null;
-function playSFX(type) {
-  if (S.sciCfg && S.sciCfg.sfx === false) return;
-  try {
-    const Ctx = window.AudioContext || window.webkitAudioContext;
-    if (!Ctx) return;
-    if (!sfxCtx || sfxCtx.state === 'closed') sfxCtx = new Ctx();
-    if (sfxCtx.state === 'suspended') sfxCtx.resume();
-    const now = sfxCtx.currentTime;
-
-    if (type === 'correct') {
-      [587.33, 880.0].forEach((freq, idx) => {
-        const osc = sfxCtx.createOscillator();
-        const gain = sfxCtx.createGain();
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(freq, now + idx * 0.09);
-        gain.gain.setValueAtTime(0.001, now + idx * 0.09);
-        gain.gain.exponentialRampToValueAtTime(0.22, now + idx * 0.09 + 0.02);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.09 + 0.26);
-        osc.connect(gain);
-        gain.connect(sfxCtx.destination);
-        osc.start(now + idx * 0.09);
-        osc.stop(now + idx * 0.09 + 0.28);
-      });
-    } else if (type === 'wrong') {
-      [220.0, 174.61].forEach((freq, idx) => {
-        const osc = sfxCtx.createOscillator();
-        const gain = sfxCtx.createGain();
-        osc.type = 'sawtooth';
-        osc.frequency.setValueAtTime(freq, now + idx * 0.13);
-        gain.gain.setValueAtTime(0.001, now + idx * 0.13);
-        gain.gain.exponentialRampToValueAtTime(0.15, now + idx * 0.13 + 0.02);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.13 + 0.21);
-        osc.connect(gain);
-        gain.connect(sfxCtx.destination);
-        osc.start(now + idx * 0.13);
-        osc.stop(now + idx * 0.13 + 0.23);
-      });
-    } else if (type === 'tap') {
-      const osc = sfxCtx.createOscillator();
-      const gain = sfxCtx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(520, now);
-      gain.gain.setValueAtTime(0.07, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
-      osc.connect(gain);
-      gain.connect(sfxCtx.destination);
-      osc.start(now);
-      osc.stop(now + 0.05);
-    } else if (type === 'complete') {
-      [523.25, 659.25, 783.99, 1046.5].forEach((freq, idx) => {
-        const osc = sfxCtx.createOscillator();
-        const gain = sfxCtx.createGain();
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(freq, now + idx * 0.085);
-        gain.gain.setValueAtTime(0.001, now + idx * 0.085);
-        gain.gain.exponentialRampToValueAtTime(0.2, now + idx * 0.085 + 0.02);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.085 + 0.32);
-        osc.connect(gain);
-        gain.connect(sfxCtx.destination);
-        osc.start(now + idx * 0.085);
-        osc.stop(now + idx * 0.085 + 0.34);
-      });
-    }
-  } catch (e) {}
-}
-
 /* ---------- Active Unit Getters ---------- */
 function allUnits() {
   return Object.assign({}, S.customUnits || {}, BUILTIN_UNITS);
+}
+function normalizeLessonValue(value) {
+  return String(value || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/\s+/g, ' ').trim();
+}
+function lessonNumber(value) {
+  const m = String(value || '').match(/(?:unit|lesson|حصة|درس)\s*#?\s*0*(\d+)/i);
+  return m ? String(+m[1]) : '';
+}
+function lessonContentSignature(unit) {
+  const lines = (unit && (unit.lines || unit.coreLines)) || [];
+  const lineText = lines.map(l => [l.de, l.en, l.ar].map(normalizeLessonValue).join('|')).filter(Boolean).join('||');
+  const phraseText = (unit && unit.phrases || []).map(p => [p.de, p.en, p.ar].map(normalizeLessonValue).join('|')).filter(Boolean).join('||');
+  return lineText || phraseText;
+}
+function hasDuplicateLesson(candidate, includeBuiltins = true) {
+  const existing = includeBuiltins ? allUnits() : Object.assign({}, S.customUnits || {});
+  const candidateId = candidate && candidate.id != null ? String(candidate.id) : '';
+  const candidateTitle = normalizeLessonValue(candidate && candidate.title);
+  const candidateNumber = lessonNumber(candidate && candidate.title);
+  const candidateContent = lessonContentSignature(candidate);
+  for (const [id, unit] of Object.entries(existing)) {
+    const existingId = String((unit && unit.id != null) ? unit.id : id);
+    const existingTitle = normalizeLessonValue(unit && unit.title);
+    const existingNumber = lessonNumber(unit && unit.title);
+    const existingContent = lessonContentSignature(unit);
+    if (candidateId && existingId === candidateId) return true;
+    if (candidateTitle && existingTitle && candidateTitle === existingTitle) return true;
+    if (candidateNumber && existingNumber && candidateNumber === existingNumber) return true;
+    if (candidateContent && existingContent && candidateContent === existingContent) return true;
+  }
+  return false;
+}
+function duplicateLessonToast() {
+  toast('هذه الحصة مضافة بالفعل من قبل!');
 }
 function curUnitObj() {
   const all = allUnits();
@@ -2002,136 +1968,6 @@ function toast(m) {
   setTimeout(() => t.remove(), 2400);
 }
 
-const ttsAudio = new Audio();
-function findClipForGermanText(text) {
-  if (!hasAudio || !text) return null;
-  const nk = String(text).toLowerCase().replace(/[^a-zäöüß ]/g, '').trim();
-  if (!nk) return null;
-  const lines = curLines();
-  // 1. Exact match in current unit's MP3 lines
-  let hit = lines.find(l => l.de && l.t != null && String(l.de).toLowerCase().replace(/[^a-zäöüß ]/g, '').trim() === nk);
-  if (hit) return { s: hit.t, e: hit.e };
-  // 2. Partial match if expression >= 4 chars
-  if (nk.length >= 4) {
-    hit = lines.find(l => l.de && l.t != null && String(l.de).toLowerCase().replace(/[^a-zäöüß ]/g, '').includes(nk));
-    if (hit) return { s: hit.t, e: hit.e };
-  }
-  return null;
-}
-
-function speakBrowserTTS(text, rate) {
-  if ('speechSynthesis' in window) {
-    try {
-      window.speechSynthesis.cancel();
-      const u = new SpeechSynthesisUtterance(text);
-      u.lang = 'de-DE';
-      u.rate = rate || 0.92;
-      window.speechSynthesis.speak(u);
-    } catch (e) {}
-  }
-}
-
-function speakTTS(text, rate) {
-  if (!text) return;
-  // 1. FIRST: Play the REAL studio German speaker clip directly from the lesson's MP3!
-  const clip = findClipForGermanText(text);
-  if (clip && hasAudio) {
-    playPhraseAudio(text, clip.s, clip.e);
-    return;
-  }
-  // 2. ONLINE ONLY: preserve the original Google German TTS endpoint.
-  // 3. OFFLINE FALLBACK: use the device/browser German speech engine without a network call.
-  if (!navigator.onLine) {
-    speakBrowserTTS(text, rate);
-    return;
-  }
-  try {
-    ttsAudio.pause();
-    ttsAudio.src = 'https://translate.google.com/translate_tts?ie=UTF-8&tl=de&client=tw-ob&q=' + encodeURIComponent(String(text).trim());
-    ttsAudio.playbackRate = rate || 0.95;
-    const pr = ttsAudio.play();
-    if (pr && pr.catch) pr.catch(() => speakBrowserTTS(text, rate));
-  } catch (e) {
-    speakBrowserTTS(text, rate);
-  }
-}
-
-const ICON = {
-  play: 'M8 5v14l11-7z',
-  pause: 'M6 5h4v14H6zM14 5h4v14h-4z',
-  prev: 'M6 6h2v12H6zm3.5 6l8.5 6V6z',
-  next: 'M16 6h2v12h-2zM6 18l8.5-6L6 6z',
-  rew: 'M12 5V1L7 6l5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6H4c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z',
-  rep: 'M7 7h10v3l4-4-4-4v3H5v6h2zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2z',
-  mic: 'M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.3-3c0 3-2.54 5.1-5.3 5.1S6.7 14 6.7 11H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c3.28-.48 6-3.3 6-6.72h-1.7z',
-  head: 'M12 3a9 9 0 00-9 9v7a3 3 0 003 3h1a1 1 0 001-1v-6a1 1 0 00-1-1H5v-2a7 7 0 0114 0v2h-2a1 1 0 00-1 1v6a1 1 0 001 1h1a3 3 0 003-3v-7a9 9 0 00-9-9z',
-  book: 'M4 4h6a3 3 0 013 3v13a2 2 0 00-2-2H4zM20 4h-6a3 3 0 00-3 3v13a2 2 0 012-2h7z',
-  pen: 'M3 17.25V21h3.75L17.81 9.94l-3.75-3.75zM20.71 7.04a1 1 0 000-1.41l-2.34-2.34a1 1 0 00-1.41 0l-1.83 1.83 3.75 3.75z',
-  home: 'M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z',
-  bars: 'M5 9h3v11H5zM10.5 4h3v16h-3zM16 13h3v7h-3z',
-  dots: 'M6 10a2 2 0 100 4 2 2 0 000-4zm6 0a2 2 0 100 4 2 2 0 000-4zm6 0a2 2 0 100 4 2 2 0 000-4z',
-  back: 'M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z',
-  check: 'M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z',
-  file: 'M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8zm-1 7V3.5L18.5 9z'
-};
-const ic = (n, s) => `<svg viewBox="0 0 24 24" fill="currentColor"${s ? ` style="width:${s}px;height:${s}px"` : ''}><path d="${ICON[n]}"/></svg>`;
-
-/* ---------- Script & Anticipatory Acoustic Timing ---------- */
-let TL = [];
-function rebuild() {
-  const lines = curLines();
-  // Positive m.offset = ADVANCE text (make writing appear EARLIER by subtracting leadSec from timestamps!)
-  const leadSec = (curMeta().offset || 0) + (autoDriftOffset || 0);
-  TL = lines.map((l, i) => {
-    const rawT = l.t != null ? Math.max(0, +(l.t - leadSec).toFixed(2)) : null;
-    const rawE = l.e != null ? Math.max(rawT + 0.32, +(l.e - leadSec).toFixed(2)) : (rawT != null ? +(rawT + Math.max(1.0, ((l.de || l.en || '').length * 0.062))).toFixed(2) : null);
-    return {
-      t: rawT,
-      e: rawE,
-      nextS: l.nextS != null ? Math.max(rawE, +(l.nextS - leadSec).toFixed(2)) : null,
-      i
-    };
-  }).filter(x => x.t != null).sort((a, b) => a.t - b.t);
-  for (let k = 0; k < TL.length; k++) {
-    const nx = TL[k + 1];
-    if (TL[k].nextS == null || (nx && TL[k].nextS > nx.t)) {
-      TL[k].nextS = nx ? nx.t : (TL[k].e + 2.0);
-    }
-    if (TL[k].e > TL[k].nextS - 0.03) {
-      TL[k].e = Math.max(TL[k].t + 0.30, +(TL[k].nextS - 0.04).toFixed(2));
-    }
-  }
-}
-
-/* 0.35s Anticipatory Reading Lead so the full sentence appears right before the speaker speaks */
-function activeK(cur) {
-  let lo = 0, hi = TL.length - 1, ans = -1;
-  const lead = 0.08;
-  while (lo <= hi) {
-    const mid = (lo + hi) >> 1;
-    const prevEnd = mid > 0 ? TL[mid - 1].e : 0;
-    const triggerT = Math.max(prevEnd + 0.02, TL[mid].t - lead);
-    if (triggerT <= cur) {
-      ans = mid;
-      lo = mid + 1;
-    } else {
-      hi = mid - 1;
-    }
-  }
-  return ans;
-}
-
-function playPhraseAudio(deText, startSec, endSec) {
-  if (hasAudio && startSec != null) {
-    const leadSec = (curMeta().offset || 0) + (autoDriftOffset || 0);
-    au.currentTime = Math.max(0, startSec - leadSec);
-    seg = { end: (endSec != null && endSec > startSec) ? (endSec - leadSec + 0.25) : (startSec - leadSec + 3.0) };
-    au.play().catch(() => {});
-  } else {
-    speakTTS(deText, 0.92);
-  }
-}
-
 function adjustSyncOffset(delta) {
   const m = curMeta();
   if (delta === 0) m.offset = 0;
@@ -2294,7 +2130,6 @@ function afterWelcome() {
     if (!v) { $('nm').focus(); toast('اكتب اسمك الأول 👋'); return; }
     S.name = v;
     save();
-    playSFX('complete');
     bump(0);
     view = 'home';
     render();
@@ -2326,7 +2161,7 @@ function vHome() {
     <div class="hello">
       <div>
         <h2>أهلاً <span style="direction:ltr;unicode-bidi:isolate">${esc(S.name)}</span>!</h2>
-        <span class="sub-hello">${esc(u.title)} · ${audioLoaded ? '🔊 الصوت جاهز' : 'ارفع الصوت من إضافة ملف'}</span>
+        <span class="sub-hello">${esc(u.title)} · ${audioLoaded ? 'الصوت جاهز' : 'ارفع الصوت من إضافة ملف'}</span>
       </div>
       ${whale('whale-float', 64)}
     </div>
@@ -2380,7 +2215,7 @@ function vLessons() {
         <div style="flex:1;cursor:pointer" onclick="selectAndOpenUnit('${k}')">
           <b>${esc(u.title)}</b>
           <small style="color:${hasMp3 ? 'var(--good)' : 'var(--orange-d)'}">
-            ${hasMp3 ? `🔊 الصوت جاهز (${pct}%)` : `📤 ${PHONE_FILE_HINTS[k] || "اضغط ارفع MP3"}`}
+            ${hasMp3 ? `الصوت جاهز (${pct}%)` : `📤 ${PHONE_FILE_HINTS[k] || "اضغط ارفع MP3"}`}
           </small>
         </div>
         <div style="display:flex;gap:5px;align-items:center">
@@ -2630,6 +2465,10 @@ async function autoProcessNewMp3WithGroq(file) {
     const usedLessonIds = Object.keys(allUnits()).map(Number).filter(Number.isFinite);
     let uid = String((usedLessonIds.length ? Math.max(...usedLessonIds) : 0) + 1);
     const mNum = (file.name || '').match(/(?:unit|lesson|حصة|درس)[_\s-]*0*(\d+)/i);
+    if (mNum && hasDuplicateLesson({ id: +mNum[1], title: 'Lesson ' + mNum[1] })) {
+      duplicateLessonToast();
+      return;
+    }
     if (mNum && +mNum[1] >= 6) uid = String(+mNum[1]);
 
     // Step 1: Full Whisper Large v3 + Word-Level Timestamps + Bilingual Pimsleur Prompt!
@@ -2780,6 +2619,10 @@ async function autoProcessNewMp3WithGroq(file) {
       lines: lines
     };
 
+    if (hasDuplicateLesson(unitObj)) {
+      duplicateLessonToast();
+      return;
+    }
     if (!S.customUnits) S.customUnits = {};
     S.customUnits[uid] = unitObj;
     await idbPut('custom_units_db', S.customUnits);
@@ -2788,13 +2631,11 @@ async function autoProcessNewMp3WithGroq(file) {
     bindAudioToUnit(uid, file, false);
     aiJobRunning = false;
     setAiJobUI('', 0);
-    playSFX('complete');
     toast(`🎉 تم تفريغ وترجمة ومزامنة "${lessonTitle}" (${lines.length} مقطعاً بالمللي ثانية)!`);
     go('player');
   } catch (err) {
     aiJobRunning = false;
     setAiJobUI('', 0);
-    playSFX('wrong');
     toast('❌ ' + (err && err.message ? err.message : 'حدث خطأ أثناء المعالجة'));
     render();
   }
@@ -2866,7 +2707,6 @@ function afterAddLesson() {
       }
       S.groqKey = k;
       save();
-      playSFX('correct');
       toast('✅ تم التفعيل! اختر الآن أي ملف MP3 وسيعمل تلقائياً!');
       render();
     };
@@ -2942,10 +2782,6 @@ function vMore() {
     <div class="card" style="margin-top:10px">
       <b style="font-size:15.5px;display:block;margin-bottom:4px">خيارات التشغيل والتدريب</b>
       <div class="toggle-row">
-        <b>🔔 أصوات الإجابات</b>
-        <button class="chip ${cfg.sfx !== false ? 'on' : ''}" onclick="toggleSci('sfx')">${cfg.sfx !== false ? 'مفعّل' : 'مغلق'}</button>
-      </div>
-      <div class="toggle-row">
         <b>🎙️ تلميح النطق وقت الصمت</b>
         <button class="chip ${cfg.recallBar !== false ? 'on' : ''}" onclick="toggleSci('recallBar')">${cfg.recallBar !== false ? 'مفعّل' : 'مغلق'}</button>
       </div>
@@ -2981,7 +2817,6 @@ function toggleSci(k) {
   if (!S.sciCfg) S.sciCfg = {};
   S.sciCfg[k] = S.sciCfg[k] === false ? true : false;
   save();
-  playSFX('tap');
   render();
 }
 function toggleTheme() {
@@ -3026,13 +2861,27 @@ function afterMore() {
       e.target.value = '';
       if (!file) return;
       const reader = new FileReader();
-      reader.onload = () => {
+      reader.onload = async () => {
         try {
           const parsed = JSON.parse(reader.result);
           const incoming = parsed && parsed.state ? parsed.state : parsed;
           if (!incoming || typeof incoming !== 'object' || !incoming.unitMeta) throw new Error('invalid');
-          S = Object.assign(S, incoming);
+          const incomingCustom = (incoming.customUnits && typeof incoming.customUnits === 'object') ? incoming.customUnits : {};
+          const incomingIds = new Set();
+          for (const [id, candidate] of Object.entries(incomingCustom)) {
+            const candidateUnit = Object.assign({}, candidate, { id: candidate && candidate.id != null ? candidate.id : +id });
+            if (incomingIds.has(String(candidateUnit.id)) || hasDuplicateLesson(candidateUnit)) {
+              duplicateLessonToast();
+              return;
+            }
+            incomingIds.add(String(candidateUnit.id));
+          }
+          const importedState = Object.assign({}, incoming);
+          delete importedState.customUnits;
+          S = Object.assign(S, importedState);
+          S.customUnits = Object.assign({}, S.customUnits || {}, incomingCustom);
           if (!S.sciCfg) S.sciCfg = { sfx: true, recallBar: true, backChain: true, phonetics: true, errorLoop: true };
+          await idbPut('custom_units_db', S.customUnits);
           save();
           applyTheme();
           toast('✅ تم استيراد النسخة الاحتياطية');
@@ -3051,7 +2900,7 @@ function vPlayer() {
   const m = curMeta();
   const off = m.offset || 0;
   const isCustom = !BUILTIN_UNITS[S.unit];
-  return `${backBar(u.title, 'home', `<button class="chip ${hasAudio ? 'good' : 'or'}" onclick="pickFileForUnit('${S.unit}')">${hasAudio ? '🔊 الصوت جاهز' : '📤 ارفع MP3'}</button>`)}
+  return `${backBar(u.title, 'home', `<button class="chip ${hasAudio ? 'good' : 'or'}" onclick="pickFileForUnit('${S.unit}')">${hasAudio ? 'الصوت جاهز' : '📤 ارفع MP3'}</button>`)}
   ${lessonPillarBar('player')}
   <div class="sub-card" id="p-card">
     <div class="sub-main" id="p-main"></div>
@@ -3141,7 +2990,6 @@ function afterPlayer() {
     const lines = curLines();
     const l = lines[i];
     if (!hasAudio) {
-      if (l && l.de) speakTTS(l.de, 0.92);
       toast('ارفع ملف MP3 بالأعلى لتشغيل المحاضرة');
       return;
     }
@@ -3251,7 +3099,6 @@ function jump(d) {
   au.currentTime = targetT;
   pLast = -2;
   updPlayer();
-  playSFX('tap');
 }
 function stepLine(d) {
   if (!hasAudio) { pickFileForUnit(S.unit); return; }
@@ -3475,9 +3322,6 @@ function vRead() {
         <div class="d">${esc(p.de)}</div>
         ${showPh && p.ph ? `<div class="note" style="direction:ltr;text-align:left">/${esc(p.ph)}/</div>` : ''}
         <div class="a">${esc(p.ar)}</div>
-        <div class="row">
-          <button class="chip or" onclick="playPhraseAudio('${esc(p.de).replace(/'/g, "\\'")}', ${p.s != null ? p.s : 'null'}, ${p.e != null ? p.e : 'null'})">${ic('play', 14)} 🔊 اسمع الجملة</button>
-        </div>
       </div>`;
     }).join('');
   } else {
@@ -3499,7 +3343,6 @@ function vRead() {
         `}
       </div>
       <div class="row" style="margin-top:10px;justify-content:center">
-        <button class="chip or" onclick="playPhraseAudio('${esc(p.de).replace(/'/g, "\\'")}', ${p.s != null ? p.s : 'null'}, ${p.e != null ? p.e : 'null'})">${ic('play', 14)} 🔊 اسمع الجملة</button>
       </div>
       <div class="row" style="gap:6px;margin-top:10px">
         <button class="btn ghost" style="flex:1;color:var(--bad);font-size:14px;padding:9px" onclick="gradeSRS(0)">صعبة</button>
@@ -3512,7 +3355,7 @@ function vRead() {
   return `${backBar(u.title, 'home')}
   ${lessonPillarBar('read')}
   <div class="row" style="margin-bottom:6px;gap:6px">
-    <button class="chip ${tab === 'phrases' ? 'on' : ''}" style="flex:1;justify-content:center;padding:6px" onclick="setReadTab('phrases')">🔊 الجمل الصوتية (${phrases.length})</button>
+    <button class="chip ${tab === 'phrases' ? 'on' : ''}" style="flex:1;justify-content:center;padding:6px" onclick="setReadTab('phrases')">الجمل (${phrases.length})</button>
     <button class="chip ${tab === 'srs' ? 'on' : ''}" style="flex:1;justify-content:center;padding:6px" onclick="setReadTab('srs')">🗂️ البطاقات (${phrases.length})</button>
   </div>
   <div class="scr">${bodyHtml}</div>`;
@@ -3528,7 +3371,6 @@ function afterRead() {
   const c = $('srs-card');
   if (c) {
     c.onclick = () => {
-      playSFX('tap');
       srsFlipped = !srsFlipped;
       render();
     };
@@ -3540,8 +3382,7 @@ function gradeSRS(lvl) {
   if (!phrases.length) return;
   if (!S.srs) S.srs = {};
   S.srs[S.unit + '_' + srsIdx] = lvl;
-  if (lvl > 0) { playSFX('correct'); bump(lvl); }
-  else playSFX('wrong');
+  if (lvl > 0) bump(lvl);
   srsFlipped = false;
   srsIdx = (srsIdx + 1) % phrases.length;
   save();
@@ -3549,7 +3390,7 @@ function gradeSRS(lvl) {
 }
 
 /* ---------- 9. SPEAK & WRITE DRILL SCREEN ---------- */
-let spI = 0, rpI = 0, rec = null, recUrl = null, recAudio = null;
+let spI = 0, rpI = 0;
 const speakablePhrases = () => {
   const u = curUnitObj();
   if (u.phrases && u.phrases.length) return u.phrases;
@@ -3559,7 +3400,6 @@ const speakablePhrases = () => {
 function vSpeak() {
   const u = curUnitObj();
   const tab = S.speakTab || 'drill';
-  const showBackChain = !S.sciCfg || S.sciCfg.backChain !== false;
 
   if (tab === 'roleplay') {
     const rp = u.roleplay || [];
@@ -3576,7 +3416,6 @@ function vSpeak() {
       <div class="card" style="text-align:center;display:flex;flex-direction:column;gap:8px">
         <div class="q">${esc(turn.de)}</div>
         <div class="note" style="color:var(--orange-d);font-size:15px">${esc(turn.ar)}</div>
-        <button class="chip or" style="align-self:center" onclick="speakTTS('${esc(turn.de).replace(/'/g, "\\'")}', 0.92)">${ic('play', 14)} اسمع</button>
         <div id="rp-opts">
           ${(turn.options || []).map((op, idx) => `<button class="opt" data-idx="${idx}" style="direction:ltr">${esc(op)}</button>`).join('')}
         </div>
@@ -3590,10 +3429,6 @@ function vSpeak() {
   spI = Math.min(spI, L.length - 1);
   const l = L[spI];
   const words = (l.de || '').replace(/[.!?]/g, '').trim().split(/\s+/);
-  const chains = (l.syllables && l.syllables.length) ? l.syllables : [];
-  if (!chains.length) {
-    for (let c = words.length - 1; c >= 0; c--) chains.push(words.slice(c).join(' '));
-  }
 
   return `${backBar('التحدث · ' + u.title, 'home', `<span class="chip">${spI + 1} / ${L.length}</span>`)}
   <div class="row" style="margin-bottom:6px;gap:5px">
@@ -3607,16 +3442,7 @@ function vSpeak() {
       <div id="sp-ans" class="q" style="min-height:32px;color:var(--blue)"></div>
       <div class="note" id="sp-ph" style="direction:ltr"></div>
 
-      ${showBackChain ? `<div style="background:var(--bg);border-radius:14px;padding:7px">
-        <div class="row" style="justify-content:center;direction:ltr;gap:5px">
-          ${chains.map(ch => `<button class="chip" onclick="speakTTS('${esc(ch).replace(/'/g, "\\'")}', 0.88)">🔊 ${esc(ch)}</button>`).join('')}
-        </div>
-      </div>` : ''}
-
       <button class="btn ghost" id="sp-show">إظهار الإجابة</button>
-      <button class="btn" id="sp-hear">${ic('play', 18)} اسمعها</button>
-      <button class="btn or" id="sp-rec">${ic('mic', 18)} سجّل صوتك</button>
-      <button class="btn ghost" id="sp-mine" disabled>اسمع تسجيلك</button>
       <div class="row" style="flex-wrap:nowrap">
         <button class="btn ghost" id="sp-again" style="flex:1">تاني</button>
         <button class="btn" id="sp-ok" style="flex:1">${ic('check', 18)} حفظتها</button>
@@ -3647,21 +3473,17 @@ function afterSpeak() {
       const ok = idx === turn.correct;
       b.classList.add(ok ? 'ok' : 'no');
       if (!ok) {
-        playSFX('wrong');
         const rightBtn = $('rp-opts').querySelector(`[data-idx="${turn.correct}"]`);
         if (rightBtn) rightBtn.classList.add('ok');
       } else {
-        playSFX('correct');
         bump(2);
       }
-      speakTTS(turn.options[turn.correct], 0.92);
       $('rp-next').innerHTML = `<button class="btn" style="margin-top:8px" id="rp-go">${rpI >= rp.length - 1 ? 'إنهاء ✓' : 'التالي ←'}</button>`;
       $('rp-go').onclick = () => {
         if (rpI >= rp.length - 1) {
           curMeta().flags.speak = true;
           save();
           rpI = 0;
-          playSFX('complete');
           go('home');
         } else {
           rpI++;
@@ -3678,25 +3500,12 @@ function afterSpeak() {
     $('sp-ans').textContent = l.de;
     $('sp-ph').textContent = (showPh && l.ph) ? '/' + l.ph + '/' : '';
   };
-  $('sp-hear').onclick = () => {
-    playPhraseAudio(l.de, l.s != null ? l.s : l.t, l.e);
-  };
-  $('sp-rec').onclick = toggleRec;
-  $('sp-mine').onclick = () => {
-    if (recUrl) {
-      if (recAudio) recAudio.pause();
-      recAudio = new Audio(recUrl);
-      recAudio.play();
-    }
-  };
   $('sp-again').onclick = nextSpeak;
   $('sp-ok').onclick = () => {
-    playSFX('correct');
     bump(1);
     if (spI >= L.length - 1) {
       curMeta().flags.speak = true;
       save();
-      playSFX('complete');
       go('home');
       return;
     }
@@ -3707,30 +3516,7 @@ function afterSpeak() {
 function nextSpeak() {
   const L = speakablePhrases();
   spI = (spI + 1) % L.length;
-  recUrl = null;
   render();
-}
-
-async function toggleRec() {
-  const b = $('sp-rec');
-  if (rec && rec.state === 'recording') { rec.stop(); return; }
-  try {
-    const st = await navigator.mediaDevices.getUserMedia({ audio: true }), ch = [];
-    rec = new MediaRecorder(st);
-    rec.ondataavailable = e => ch.push(e.data);
-    rec.onstop = () => {
-      st.getTracks().forEach(t => t.stop());
-      recUrl = URL.createObjectURL(new Blob(ch, { type: rec.mimeType || 'audio/webm' }));
-      const bb = $('sp-rec'), m = $('sp-mine');
-      if (bb) bb.innerHTML = ic('mic', 18) + ' سجّل تاني';
-      if (m) m.disabled = false;
-    };
-    au.pause();
-    rec.start();
-    b.innerHTML = '⏹ إيقاف التسجيل';
-  } catch (e) {
-    toast('الميكروفون غير متاح');
-  }
 }
 
 /* ---------- 10. WRITE SCREEN ---------- */
@@ -3754,7 +3540,6 @@ function vWrite() {
       <input id="w-in" class="inp" style="direction:ltr;font-size:18px" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="اكتب بالألماني…">
       <div id="w-res" style="min-height:40px;font-weight:800"></div>
       <button class="btn" id="w-chk">تحقق</button>
-      <button class="btn ghost" id="w-hear">${ic('play', 18)} اسمع الجملة</button>
     </div>
   </div>`;
 }
@@ -3767,7 +3552,6 @@ function afterWrite() {
   let done = false;
   document.querySelectorAll('.umlaut-btn').forEach(btn => {
     btn.onclick = () => {
-      playSFX('tap');
       const inp = $('w-in');
       if (!inp) return;
       const start = inp.selectionStart ?? inp.value.length;
@@ -3778,10 +3562,9 @@ function afterWrite() {
       inp.setSelectionRange(start + ch.length, start + ch.length);
     };
   });
-  $('w-hear').onclick = () => playPhraseAudio(l.de, l.s != null ? l.s : l.t, l.e);
   const chk = () => {
     if (done) {
-      if (wI >= L.length - 1) { playSFX('complete'); curMeta().flags.write = true; save(); go('home'); return; }
+      if (wI >= L.length - 1) { curMeta().flags.write = true; save(); go('home'); return; }
       wI++;
       render();
       return;
@@ -3789,14 +3572,11 @@ function afterWrite() {
     const ok = norm($('w-in').value) === norm(l.de);
     const r = $('w-res');
     if (ok) {
-      playSFX('correct');
       bump(2);
       r.innerHTML = `<span style="color:var(--good)">✅ إجابة صحيحة!</span><div style="direction:ltr;font-size:17px">${esc(l.de)}</div>`;
     } else {
-      playSFX('wrong');
       r.innerHTML = `<span style="color:var(--bad)">❌ الصواب:</span><div style="direction:ltr;font-size:18px;color:var(--blue)">${esc(l.de)}</div>`;
     }
-    playPhraseAudio(l.de, l.s != null ? l.s : l.t, l.e);
     done = true;
     $('w-chk').textContent = wI >= L.length - 1 ? 'إنهاء ✓' : 'التالي ←';
   };
@@ -3899,7 +3679,7 @@ function vQuiz() {
       <div class="q ar" style="margin-bottom:6px">${esc(q.q)}</div>
       <div class="match-grid" id="q-match-grid">
         <div class="match-col" id="m-col-de">
-          ${q.deCol.map(p => `<button type="button" class="m-card de-col" data-side="de" data-pid="${p.id}">🔊 ${esc(p.de)}</button>`).join('')}
+          ${q.deCol.map(p => `<button type="button" class="m-card de-col" data-side="de" data-pid="${p.id}">${esc(p.de)}</button>`).join('')}
         </div>
         <div class="match-col" id="m-col-ar">
           ${q.arCol.map(p => `<button type="button" class="m-card" data-side="ar" data-pid="${p.id}">${esc(p.ar)}</button>`).join('')}
@@ -3909,10 +3689,6 @@ function vQuiz() {
   } else if (q.type === 'order') {
     bodyHtml = `
       <div class="q ar">${esc(q.q)}</div>
-      <div class="row" style="justify-content:center;margin:6px 0">
-        <button class="chip or" id="q-hear">${ic('play', 14)} اسمع</button>
-        
-      </div>
       <div class="order-slots" id="q-slots"><span class="note">اضغط على الكلمات بالأسفل بالترتيب…</span></div>
       <div class="word-bank" id="q-bank">
         ${q.bank.map((w, wi) => `<button type="button" class="w-chip" data-wi="${wi}">${esc(w)}</button>`).join('')}
@@ -3925,10 +3701,6 @@ function vQuiz() {
       <div class="card" style="text-align:center;margin:6px 0;padding:10px">
         <div style="font-size:19px;font-weight:900;color:var(--orange-d)">${esc(q.promptAr)}</div>
         ${q.hint ? `<div class="note" style="margin-top:3px">💡 ${esc(q.hint)}</div>` : ''}
-        <div class="row" style="justify-content:center;margin-top:6px">
-          <button class="chip or" id="q-hear">${ic('play', 14)} اسمع</button>
-          
-        </div>
       </div>
       <div class="umlaut-bar" style="margin-bottom:6px">
         <button type="button" class="umlaut-btn" data-ch="ä">ä</button>
@@ -3948,13 +3720,6 @@ function vQuiz() {
         </div>
       ` : ''}
       <div class="q ar" style="margin-bottom:6px">${esc(q.q)}</div>
-      ${q.type === 'auditory'
-        ? `<div class="row" style="justify-content:center;margin-bottom:8px">
-             <button class="btn or" id="q-hear" style="flex:2;font-size:16px">${ic('play', 18)} 🔊 اسمع الجملة</button>
-             
-           </div>`
-        : ''
-      }
       ${q.sentence
         ? `<div class="card" style="direction:ltr;text-align:center;font-size:19px;font-weight:900;color:var(--blue);margin-bottom:6px;padding:10px">${esc(q.sentence)}</div>`
         : ''
@@ -3978,33 +3743,18 @@ function afterQuiz() {
   if (!q) return;
   const useErrorLoop = !S.sciCfg || S.sciCfg.errorLoop !== false;
 
-  const h = $('q-hear');
-  if (h && q.audioDe) {
-    h.onclick = () => speakTTS(q.audioDe, 0.92);
-    if (q.type === 'auditory') setTimeout(() => speakTTS(q.audioDe, 0.92), 240);
-  }
-  const hs = $('q-hear-slow');
-  if (hs && q.audioDe) {
-    hs.onclick = () => speakTTS(q.audioDe, 0.70);
-  }
-  if (q.type === 'dialogue' && q.promptDe) {
-    setTimeout(() => speakTTS(q.promptDe, 0.92), 220);
-  }
 
   const showFeedbackAndNext = (ok, correctText) => {
     if (ok) {
-      playSFX('correct');
       if (!q.isRetry) QZ.score++;
       bump(3);
     } else {
-      playSFX('wrong');
       QZ.mistakes++;
       if (useErrorLoop && !q.requeued) {
         q.requeued = true;
         QZ.qs.push(Object.assign({}, q, { isRetry: true, requeued: false }));
       }
     }
-    if (q.audioDe) setTimeout(() => speakTTS(q.audioDe, 0.92), 240);
 
     $('q-feedback').innerHTML = `<div class="rule-box">
       <div style="font-size:15px;color:${ok ? 'var(--good)' : 'var(--bad)'};margin-bottom:3px">
@@ -4037,12 +3787,10 @@ function afterQuiz() {
 
       if (side === 'de') {
         const pairObj = q.pairs.find(p => p.id === pid);
-        if (pairObj) speakTTS(pairObj.de, 0.92);
         grid.querySelectorAll('.m-card[data-side="de"]').forEach(x => x.classList.remove('sel'));
         btn.classList.add('sel');
         selDe = { pid, el: btn };
       } else {
-        playSFX('tap');
         grid.querySelectorAll('.m-card[data-side="ar"]').forEach(x => x.classList.remove('sel'));
         btn.classList.add('sel');
         selAr = { pid, el: btn };
@@ -4050,7 +3798,6 @@ function afterQuiz() {
 
       if (selDe && selAr) {
         if (selDe.pid === selAr.pid) {
-          playSFX('correct');
           selDe.el.classList.remove('sel');
           selAr.el.classList.remove('sel');
           selDe.el.classList.add('done');
@@ -4063,7 +3810,6 @@ function afterQuiz() {
           }
         } else {
           hadErr = true;
-          playSFX('wrong');
           const dEl = selDe.el, aEl = selAr.el;
           dEl.classList.add('err');
           aEl.classList.add('err');
@@ -4104,8 +3850,6 @@ function afterQuiz() {
       if (!b) return;
       const wi = +b.dataset.wi;
       if (!pickedIndices.includes(wi)) {
-        playSFX('tap');
-        speakTTS(q.bank[wi].replace(/[,.!?]/g, ''), 0.95);
         pickedIndices.push(wi);
         redrawOrder();
       }
@@ -4116,7 +3860,6 @@ function afterQuiz() {
       const b = e.target.closest('.w-chip');
       if (!b) return;
       const pos = +b.dataset.pos;
-      playSFX('tap');
       pickedIndices.splice(pos, 1);
       redrawOrder();
     };
@@ -4143,7 +3886,6 @@ function afterQuiz() {
     document.querySelectorAll('.umlaut-btn').forEach(btn => {
       btn.onclick = () => {
         if (locked) return;
-        playSFX('tap');
         const start = inp.selectionStart ?? inp.value.length;
         const end = inp.selectionEnd ?? inp.value.length;
         const ch = btn.dataset.ch;
@@ -4182,7 +3924,6 @@ function afterQuiz() {
 }
 
 function finishQuiz() {
-  playSFX('complete');
   const n = QZ.firstTryTotal || 15, sc = QZ.score;
   if (sc / n >= 0.6) {
     curMeta().flags.quiz = true;
